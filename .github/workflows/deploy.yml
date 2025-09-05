@@ -27,8 +27,18 @@ jobs:
       env:
         NODE_OPTIONS: --max-old-space-size=4096
         
+    - name: Check Vercel secrets
+      id: check-secrets
+      run: |
+        if [[ -z "${{ secrets.VERCEL_TOKEN }}" || -z "${{ secrets.VERCEL_ORG_ID }}" || -z "${{ secrets.VERCEL_PROJECT_ID }}" ]]; then
+          echo "vercel-configured=false" >> $GITHUB_OUTPUT
+          echo "⚠️ Vercel secrets not configured. Skipping deployment."
+        else
+          echo "vercel-configured=true" >> $GITHUB_OUTPUT
+        fi
+        
     - name: Deploy to Vercel (Production)
-      if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+      if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.check-secrets.outputs.vercel-configured == 'true'
       uses: amondnet/vercel-action@v25
       with:
         vercel-token: ${{ secrets.VERCEL_TOKEN }}
@@ -37,7 +47,7 @@ jobs:
         vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
         
     - name: Deploy to Vercel (Preview)
-      if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master'
+      if: (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master') && steps.check-secrets.outputs.vercel-configured == 'true'
       uses: amondnet/vercel-action@v25
       with:
         vercel-token: ${{ secrets.VERCEL_TOKEN }}
@@ -45,8 +55,17 @@ jobs:
         vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
         vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
         
+    - name: Skip deployment notice
+      if: steps.check-secrets.outputs.vercel-configured == 'false'
+      run: |
+        echo "🔧 To enable Vercel deployment, configure the following repository secrets:"
+        echo "   - VERCEL_TOKEN"
+        echo "   - VERCEL_ORG_ID" 
+        echo "   - VERCEL_PROJECT_ID"
+        echo "📖 See: https://vercel.com/docs/concepts/deployments/git/vercel-for-github"
+        
     - name: Comment PR with deployment URL
-      if: github.event_name == 'pull_request'
+      if: github.event_name == 'pull_request' && steps.check-secrets.outputs.vercel-configured == 'true'
       uses: actions/github-script@v7
       with:
         script: |
@@ -66,3 +85,21 @@ jobs:
               \n\nThis preview will be automatically updated when you push new commits to this PR.`
             });
           }
+          
+    - name: Comment PR with build success (no deployment)
+      if: github.event_name == 'pull_request' && steps.check-secrets.outputs.vercel-configured == 'false'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: `✅ **Build Successful!**
+            \n\n🔧 **Vercel deployment skipped** - secrets not configured
+            \n\nTo enable automatic deployments, configure the following repository secrets:
+            \n- \`VERCEL_TOKEN\`
+            \n- \`VERCEL_ORG_ID\`
+            \n- \`VERCEL_PROJECT_ID\`
+            \n\n📖 [Learn more about Vercel GitHub integration](https://vercel.com/docs/concepts/deployments/git/vercel-for-github)`
+          });
